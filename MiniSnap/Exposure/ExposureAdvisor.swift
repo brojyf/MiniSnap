@@ -8,6 +8,16 @@ enum ExposureValue: String, CaseIterable, Identifiable {
     case dMinus = "D-"
 
     var id: String { rawValue }
+
+    nonisolated var stops: Double {
+        switch self {
+        case .lPlus: 1
+        case .l: 2.0 / 3
+        case .n: 0
+        case .d: -2.0 / 3
+        case .dMinus: -5.0 / 3
+        }
+    }
 }
 
 enum FlashMode: String, CaseIterable, Identifiable {
@@ -16,7 +26,7 @@ enum FlashMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var localizedName: String {
+    nonisolated var localizedName: String {
         switch self {
         case .fill:
             "开"
@@ -35,7 +45,7 @@ enum ShootingMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var localizedName: String {
+    nonisolated var localizedName: String {
         switch self {
         case .normal:
             "普通"
@@ -69,7 +79,7 @@ enum Mini99FocusMode: String, CaseIterable, Identifiable {
         }
     }
 
-    var rangeText: String {
+    nonisolated var rangeText: String {
         switch self {
         case .macro:
             "0.3-0.6"
@@ -166,6 +176,7 @@ struct ExposureInput: Equatable {
     let distance: Double
     let hasFace: Bool
     let subjectDetection: SubjectDetection
+    let sceneEV100: Double?
 
     init(
         faceLuma: Double,
@@ -174,7 +185,8 @@ struct ExposureInput: Equatable {
         faceAreaRatio: Double,
         distance: Double,
         hasFace: Bool = true,
-        subjectDetection: SubjectDetection? = nil
+        subjectDetection: SubjectDetection? = nil,
+        sceneEV100: Double? = nil
     ) {
         self.faceLuma = faceLuma
         self.sceneLuma = sceneLuma
@@ -183,6 +195,7 @@ struct ExposureInput: Equatable {
         self.distance = distance
         self.hasFace = hasFace
         self.subjectDetection = subjectDetection ?? (hasFace ? .face : .centerSubject)
+        self.sceneEV100 = sceneEV100.flatMap { $0.isFinite ? $0 : nil }
     }
 }
 
@@ -191,13 +204,15 @@ struct ExposureRecommendation: Equatable {
     let confidence: Double
     let reasons: [String]
     let warnings: [String]
+    var meter: Mini99Meter? = nil
 }
 
 enum ExposureAdvisor {
     static func decide(_ input: ExposureInput) -> ExposureRecommendation {
         let faceSceneDelta = input.faceLuma - input.sceneLuma
-        let lowLight = input.sceneLuma < 0.25
-        let veryLowLight = input.sceneLuma < 0.12
+        let meter = input.sceneEV100.map { Mini99Meter(ev100: $0) }
+        let lowLight = input.sceneEV100.map { $0 < 7 } ?? (input.sceneLuma < 0.25)
+        let veryLowLight = meter?.needsBulb ?? (input.sceneLuma < 0.12)
         let backlit = faceSceneDelta < -0.12 && input.highlightRatio > 0.1
         let faceDark = input.faceLuma < 0.35
         let highContrast = input.highlightRatio > 0.2
@@ -216,12 +231,12 @@ enum ExposureAdvisor {
         if backlit {
             reasons.append("检测到逆光")
             reasons.append("\(subjectName)亮度低于背景")
-            reasons.append("开启补光闪光优于提高曝光")
+            reasons.append(flashReachable ? "开启补光闪光优于提高曝光" : "主体超出闪光范围，换角度或为主体增加照明")
 
             if input.sceneLuma > 0.6 {
-                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .dMinus, flash: .fill)
+                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .dMinus, flash: flashReachable ? .fill : .off)
             } else {
-                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .d, flash: .fill)
+                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .d, flash: flashReachable ? .fill : .off)
             }
         } else if lowLight {
             reasons.append("环境亮度较低")
@@ -229,19 +244,18 @@ enum ExposureAdvisor {
             if veryLowLight && input.distance > 2.7 {
                 reasons.append("环境过暗且主体超过闪光有效距离")
                 reasons.append("B 门比闪光更适合保留夜景背景")
-                control = ExposureControl(shootingMode: .bulb, focusMode: focusMode, ev: .l, flash: .off)
+                control = ExposureControl(shootingMode: .bulb, focusMode: focusMode, ev: .n, flash: .off)
             } else if input.distance < 0.3 {
                 reasons.append("主体低于相机最近合焦距离")
                 reasons.append("先后退到 0.3 米外再使用闪光")
                 control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: .off)
             } else if flashReachable {
                 reasons.append("主体在闪光有效距离内")
-                reasons.append("室内模式可提亮暗处背景")
-                control = ExposureControl(shootingMode: .indoor, focusMode: focusMode, ev: .l, flash: .fill)
+                reasons.append(focusMode == .macro ? "近摄不支持室内模式，使用普通模式" : "室内模式可提亮暗处背景")
+                control = ExposureControl(shootingMode: focusMode == .macro ? .normal : .indoor, focusMode: focusMode, ev: .l, flash: .fill)
             } else {
-                reasons.append("距离较远，闪光效果有限")
-                reasons.append("室内模式可提亮暗处背景")
-                control = ExposureControl(shootingMode: .indoor, focusMode: focusMode, ev: .l, flash: .off)
+                reasons.append("距离较远，闪光效果有限；普通模式关闭闪光并稳住相机")
+                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: .off)
             }
         } else if closeShadowFillUseful {
             reasons.append("\(subjectName)略暗且在闪光有效距离内")
@@ -266,7 +280,8 @@ enum ExposureAdvisor {
             control: control,
             confidence: confidence(for: input, backlit: backlit, lowLight: lowLight, faceDark: faceDark, highContrast: highContrast),
             reasons: reasons,
-            warnings: warnings(for: input)
+            warnings: warnings(for: input) + (meter?.warnings ?? []),
+            meter: meter
         )
     }
 
@@ -321,7 +336,7 @@ enum ExposureAdvisor {
             warnings.append("低于 0.3 米，Mini 99 可能无法合焦")
         }
 
-        if input.sceneLuma < 0.12 && input.distance > 2.7 {
+        if (input.sceneEV100.map { Mini99Meter(ev100: $0).needsBulb } ?? (input.sceneLuma < 0.12)) && input.distance > 2.7 {
             warnings.append("B 门需要桌面或三脚架稳定相机")
         }
 

@@ -15,3 +15,9 @@ MiniSnap is a simplified shooting assistant designed specifically for the **Inst
 * **Exposure Control (EV) Recommendation:** Recommends precise exposure compensation (L+ / L / N / D / D-) to protect highlights.
 * **Flash Mode Recommendation:** Intelligently advises when to use Fill Flash or keep it Off.
 * **Mini 99 Viewfinder FOV Matching:** Real-time preview zoom that simulates the actual Mini 99 viewfinder perspective.
+
+## Metering and filter simulation
+
+Open “滤镜 · 测光” to inspect estimated EV100, reference shutter time at ISO 800 / f/12.7, and shooting advice. Preview six color effects (FG / WT / LB / SM / SP / LL), all five brightness settings, and vignette, then save the simulated photo. Manual distance is available when depth readings are unavailable.
+
+Shutter times are references rather than predictions of the camera's AE program. Filters are artistic approximations and do not simulate subject illumination from flash. See the [research notes](research/mini99.md) for official sources, compatibility restrictions, formulas, and validation.

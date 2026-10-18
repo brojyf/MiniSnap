@@ -17,7 +17,8 @@ enum LumaAnalyzer {
         pixelBuffer: CVPixelBuffer,
         subjectBounds: CGRect?,
         subjectDetection: SubjectDetection,
-        distance: Double
+        distance: Double,
+        sceneEV100: Double? = nil
     ) -> SceneMeasurement? {
         guard CVPixelBufferIsPlanar(pixelBuffer) else {
             return nil
@@ -35,17 +36,20 @@ enum LumaAnalyzer {
         }
 
         let lumaPointer = baseAddress.assumingMemoryBound(to: UInt8.self)
+        let visibleRect = CameraSamplingGeometry.viewfinderSensorRect(width: width, height: height)
         let sceneStats = stats(
             lumaPointer: lumaPointer,
             width: width,
             height: height,
             bytesPerRow: bytesPerRow,
-            rect: CGRect(x: 0, y: 0, width: width, height: height)
+            rect: visibleRect
         )
 
-        let faceRect = subjectBounds.map {
-            pixelRect(fromVisionBounds: $0, imageWidth: width, imageHeight: height)
-        } ?? centerSubjectRect(imageWidth: width, imageHeight: height)
+        let subjectRect = subjectBounds.map {
+            pixelRect(fromVisionBounds: $0, imageWidth: width, imageHeight: height).intersection(visibleRect)
+        }
+        let faceRect = subjectRect.flatMap { $0.isNull || $0.isEmpty ? nil : $0 }
+            ?? visibleRect.insetBy(dx: visibleRect.width * 0.29, dy: visibleRect.height * 0.29)
         let faceStats = stats(
             lumaPointer: lumaPointer,
             width: width,
@@ -54,11 +58,7 @@ enum LumaAnalyzer {
             rect: faceRect
         )
 
-        guard faceStats.average > 0 else {
-            return nil
-        }
-
-        let faceAreaRatio = (faceRect.width * faceRect.height) / Double(width * height)
+        let faceAreaRatio = (faceRect.width * faceRect.height) / (visibleRect.width * visibleRect.height)
         let input = ExposureInput(
             faceLuma: faceStats.average,
             sceneLuma: sceneStats.average,
@@ -66,36 +66,15 @@ enum LumaAnalyzer {
             faceAreaRatio: faceAreaRatio,
             distance: distance,
             hasFace: subjectDetection == .face,
-            subjectDetection: subjectDetection
+            subjectDetection: subjectDetection,
+            sceneEV100: sceneEV100
         )
 
         return SceneMeasurement(input: input, faceBounds: subjectDetection == .face ? subjectBounds : nil)
     }
 
-    private static func centerSubjectRect(imageWidth: Int, imageHeight: Int) -> CGRect {
-        let width = Double(imageWidth) * 0.42
-        let height = Double(imageHeight) * 0.42
-
-        return CGRect(
-            x: (Double(imageWidth) - width) / 2,
-            y: (Double(imageHeight) - height) / 2,
-            width: width,
-            height: height
-        )
-    }
-
     private static func pixelRect(fromVisionBounds bounds: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect {
-        let x = bounds.minX * Double(imageWidth)
-        let y = (1 - bounds.maxY) * Double(imageHeight)
-        let width = bounds.width * Double(imageWidth)
-        let height = bounds.height * Double(imageHeight)
-
-        return CGRect(
-            x: max(0, min(Double(imageWidth - 1), x)),
-            y: max(0, min(Double(imageHeight - 1), y)),
-            width: max(1, min(Double(imageWidth), width)),
-            height: max(1, min(Double(imageHeight), height))
-        )
+        CameraSamplingGeometry.sensorRect(fromPortraitVisionBounds: bounds, width: imageWidth, height: imageHeight)
     }
 
     private static func stats(

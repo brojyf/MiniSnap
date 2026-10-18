@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var camera = CameraViewModel()
+    @State private var showsInspector = false
     @StateObject private var motionRotation = MotionRotationObserver()
     private let previewRecommendation: ExposureRecommendation?
 
@@ -16,12 +17,22 @@ struct ContentView: View {
                 background
 
                 VStack(spacing: 0) {
-                    AppTitleView(
-                        recommendation: previewRecommendation ?? camera.recommendation,
-                        rotationAngle: motionRotation.rotationAngle
-                    )
-                        .padding(.horizontal, 18)
-                        .padding(.top, 12)
+                    HStack {
+                        AppTitleView(
+                            recommendation: previewRecommendation ?? camera.recommendation,
+                            rotationAngle: motionRotation.rotationAngle
+                        )
+                        Button {
+                            showsInspector = true
+                        } label: {
+                            Label("滤镜 · 测光", systemImage: "slider.horizontal.3")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
 
                     Spacer(minLength: 0)
                 }
@@ -50,10 +61,8 @@ struct ContentView: View {
         }
         .animation(.snappy(duration: 0.28), value: camera.isSavingPhoto)
         .animation(.snappy(duration: 0.28), value: camera.saveStatusText)
-        .alert("不支持的机型", isPresented: $camera.showsUnsupportedDeviceAlert) {
-            Button("退出", role: .destructive) { exit(0) }
-        } message: {
-            Text("MiniSnap 仅支持配备双摄或 LiDAR 的机型，单摄像头设备无法启用自动测距。")
+        .sheet(isPresented: $showsInspector) {
+            Mini99Inspector(camera: camera)
         }
         .task {
             motionRotation.start()
@@ -88,7 +97,8 @@ struct ContentView: View {
         } else {
             InstaxMiniCameraPreview(
                 session: camera.session,
-                showsCameraPreview: camera.authorizationStatus == .authorized
+                showsCameraPreview: camera.authorizationStatus == .authorized,
+                simulationPreview: camera.simulation.isEnabled ? camera.simulationPreview : nil
             )
         }
     }

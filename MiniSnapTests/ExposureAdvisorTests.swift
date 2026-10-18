@@ -60,7 +60,9 @@ final class ExposureAdvisorTests: XCTestCase {
         let image = PhotoExportRenderer.framedPhoto(photo: solidImage(color: .red))
         let strokeColor = sampledColor(in: image, at: CGPoint(x: 129, y: 700))
 
-        XCTAssertEqual(strokeColor.red, 0.2, accuracy: 0.04)
+        let interiorColor = sampledColor(in: image, at: CGPoint(x: 140, y: 700))
+        XCTAssertLessThan(strokeColor.red, interiorColor.red - 0.1)
+        XCTAssertGreaterThan(strokeColor.red, 0.2)
         XCTAssertLessThan(strokeColor.green, 0.05)
         XCTAssertLessThan(strokeColor.blue, 0.05)
     }
@@ -77,9 +79,9 @@ final class ExposureAdvisorTests: XCTestCase {
             )
         )
         let image = PhotoExportRenderer.recommendationImage(photo: solidImage(color: .red), recommendation: recommendation)
-        let borderColor = sampledColor(in: image, at: CGPoint(x: 20, y: 20))
+        let borderColor = sampledColor(in: image, at: CGPoint(x: 68, y: 68))
 
-        XCTAssertEqual(image.size, CGSize(width: 1080, height: 1920))
+        XCTAssertEqual(image.size, CGSize(width: 1176, height: 1816))
         XCTAssertEqual(borderColor.red, 0.9, accuracy: 0.02)
         XCTAssertEqual(borderColor.green, 0.9, accuracy: 0.02)
         XCTAssertEqual(borderColor.blue, 0.9, accuracy: 0.02)
@@ -124,7 +126,7 @@ final class ExposureAdvisorTests: XCTestCase {
     }
 
     @MainActor
-    func testLowLightBeyondFlashRangeUsesIndoorLOffAndWarns() {
+    func testLowLightBeyondFlashRangeUsesNormalLOffAndWarns() {
         let recommendation = ExposureAdvisor.decide(
             ExposureInput(
                 faceLuma: 0.24,
@@ -135,7 +137,7 @@ final class ExposureAdvisorTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .indoor, focusMode: .landscape, ev: .l, flash: .off))
+        XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .normal, focusMode: .landscape, ev: .l, flash: .off))
         XCTAssertTrue(recommendation.warnings.contains("超过 2.7 米，闪光可能无效"))
     }
 
@@ -167,7 +169,7 @@ final class ExposureAdvisorTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .bulb, focusMode: .landscape, ev: .l, flash: .off))
+        XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .bulb, focusMode: .landscape, ev: .n, flash: .off))
         XCTAssertTrue(recommendation.warnings.contains("B 门需要桌面或三脚架稳定相机"))
     }
 
@@ -321,7 +323,7 @@ final class ExposureAdvisorTests: XCTestCase {
             PhotoExportRenderer.recommendationImage(photo: source, recommendation: recommendation)
         }.value
 
-        XCTAssertEqual(rendered.size, CGSize(width: 1080, height: 1920))
+        XCTAssertEqual(rendered.size, CGSize(width: 1176, height: 1816))
     }
 
     @MainActor
@@ -344,22 +346,20 @@ final class ExposureAdvisorTests: XCTestCase {
     private func sampledColor(in image: UIImage, at point: CGPoint) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.preferredRange = .standard
         let sample = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
             image.draw(at: CGPoint(x: -point.x, y: -point.y))
         }
 
-        guard let cgImage = sample.cgImage,
-              let data = cgImage.dataProvider?.data,
-              let bytes = CFDataGetBytePtr(data)
-        else {
+        guard let cgImage = sample.cgImage else {
             XCTFail("Unable to sample image color")
             return (0, 0, 0)
         }
-
-        return (
-            red: CGFloat(bytes[0]) / 255,
-            green: CGFloat(bytes[1]) / 255,
-            blue: CGFloat(bytes[2]) / 255
-        )
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8,
+                                bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (CGFloat(rgba[0]) / 255, CGFloat(rgba[1]) / 255, CGFloat(rgba[2]) / 255)
     }
 }

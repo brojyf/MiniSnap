@@ -61,16 +61,6 @@ enum DepthDistanceEstimator {
     }
 
     private static func pixelRect(fromVisionBounds bounds: CGRect, imageWidth: Int, imageHeight: Int) -> CGRect {
-        let x = bounds.minX * Double(imageWidth)
-        let y = (1 - bounds.maxY) * Double(imageHeight)
-        let width = bounds.width * Double(imageWidth)
-        let height = bounds.height * Double(imageHeight)
-
-        return CGRect(
-            x: max(0, min(Double(imageWidth - 1), x)),
-            y: max(0, min(Double(imageHeight - 1), y)),
-            width: max(1, min(Double(imageWidth), width)),
-            height: max(1, min(Double(imageHeight), height))
-        )
+        CameraSamplingGeometry.sensorRect(fromPortraitVisionBounds: bounds, width: imageWidth, height: imageHeight)
     }
 }

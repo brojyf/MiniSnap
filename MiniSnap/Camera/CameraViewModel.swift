@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import CoreImage
 import Foundation
+import ImageIO
 import UIKit
 import Vision
 
@@ -15,7 +16,16 @@ final class CameraViewModel: NSObject, ObservableObject {
     @Published private(set) var automaticDistance: Double?
     @Published private(set) var saveStatusText: String?
     @Published private(set) var isSavingPhoto = false
-    @Published var showsUnsupportedDeviceAlert = false
+    @Published private(set) var simulationPreview: UIImage?
+    @Published var simulation = Mini99Simulation() {
+        didSet {
+            let settings = simulation
+            analysisQueue.async { [weak self] in
+                self?.renderSettings = settings
+                self?.publishSimulationPreview()
+            }
+        }
+    }
     @Published var manualDistancePreset: SubjectDistancePreset = .standard {
         didSet {
             if !automaticDistanceAvailable {
@@ -23,11 +33,16 @@ final class CameraViewModel: NSObject, ObservableObject {
             }
         }
     }
-    @Published var subjectDistance = 2.0
+    @Published var subjectDistance = 2.0 {
+        didSet {
+            let distance = subjectDistance
+            analysisQueue.async { [weak self] in self?.analysisDistance = distance }
+        }
+    }
 
     let session = AVCaptureSession()
 
-    // 与 LumaAnalyzer.centerSubjectRect 的 0.42 比例对齐，确保无主体时深度与亮度采样同一区域
+    // 无主体时，深度和亮度均采样取景区中心 42% 的范围
     private static let centerSubjectVisionBounds = CGRect(x: 0.29, y: 0.29, width: 0.42, height: 0.42)
 
     private let sessionQueue = DispatchQueue(label: "miniSnap.camera.session")
@@ -41,6 +56,11 @@ final class CameraViewModel: NSObject, ObservableObject {
     private var lastAnalysisTime = Date.distantPast
     private var latestSubjectBounds: CGRect?
     private var latestFrameImage: UIImage?
+    private var renderSettings = Mini99Simulation()
+    private var previewSettings = Mini99Simulation()
+    private var lastPreviewTime = Date.distantPast
+    private var captureDevice: AVCaptureDevice?
+    private var analysisDistance = 2.0
 
     override init() {
         authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
@@ -106,9 +126,6 @@ final class CameraViewModel: NSObject, ObservableObject {
     private func configureSession() {
         session.beginConfiguration()
 
-        // 不让相机会话重置 App 的 AVAudioSession，否则会破坏音量键拍照依赖的会话配置
-        session.automaticallyConfiguresApplicationAudioSession = false
-
         // 按提案：优先使用更宽松的预设，便于放开变焦范围
         if session.canSetSessionPreset(.high) {
             session.sessionPreset = .high
@@ -134,6 +151,7 @@ final class CameraViewModel: NSObject, ObservableObject {
             return
         }
 
+        captureDevice = camera
         configureDepthFormat(for: camera)
         session.addInput(input)
 
@@ -165,7 +183,8 @@ final class CameraViewModel: NSObject, ObservableObject {
             .builtInLiDARDepthCamera,
             .builtInDualWideCamera,
             .builtInTripleCamera,
-            .builtInDualCamera
+            .builtInDualCamera,
+            .builtInWideAngleCamera
         ]
 
         for deviceType in preferredTypes {
@@ -235,7 +254,7 @@ final class CameraViewModel: NSObject, ObservableObject {
         publishAutomaticDistanceAvailability(true)
     }
 
-    private func analyze(pixelBuffer: CVPixelBuffer) {
+    private func analyze(pixelBuffer: CVPixelBuffer, sceneEV100: Double?) {
         let now = Date()
         guard now.timeIntervalSince(lastAnalysisTime) >= 0.3 else {
             return
@@ -254,9 +273,11 @@ final class CameraViewModel: NSObject, ObservableObject {
             return
         }
 
-        let frameImage = image(from: pixelBuffer)
-        let largestFace = faceRequest.results?.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
-        let largestHuman = humanRequest.results?.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
+        let visibleBounds = CameraSamplingGeometry.portraitVisionViewfinderRect(
+            width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer)
+        )
+        let largestFace = faceRequest.results?.filter { visibleBounds.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY)) }.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
+        let largestHuman = humanRequest.results?.filter { visibleBounds.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY)) }.max(by: { $0.boundingBox.width * $0.boundingBox.height < $1.boundingBox.width * $1.boundingBox.height })
         let subjectBounds: CGRect?
         let subjectDetection: SubjectDetection
         let nextStatusText: String
@@ -275,14 +296,20 @@ final class CameraViewModel: NSObject, ObservableObject {
             subjectBounds = nil
             subjectDetection = .centerSubject
             nextStatusText = "未检测到人物，按中心主体估算"
-            latestSubjectBounds = Self.centerSubjectVisionBounds
+            latestSubjectBounds = CGRect(
+                x: visibleBounds.minX + visibleBounds.width * Self.centerSubjectVisionBounds.minX,
+                y: visibleBounds.minY + visibleBounds.height * Self.centerSubjectVisionBounds.minY,
+                width: visibleBounds.width * Self.centerSubjectVisionBounds.width,
+                height: visibleBounds.height * Self.centerSubjectVisionBounds.height
+            )
         }
 
         guard let measurement = LumaAnalyzer.measurement(
             pixelBuffer: pixelBuffer,
             subjectBounds: subjectBounds,
             subjectDetection: subjectDetection,
-            distance: subjectDistance
+            distance: analysisDistance,
+            sceneEV100: sceneEV100
         ) else {
             publishStatus("亮度分析失败")
             return
@@ -291,8 +318,6 @@ final class CameraViewModel: NSObject, ObservableObject {
         let recommendation = ExposureAdvisor.decide(measurement.input)
 
         DispatchQueue.main.async { [weak self] in
-            self?.latestFrameImage = frameImage
-            self?.watchPreviewTransmitter.sendPreview(image: frameImage)
             self?.measurement = measurement
             self?.recommendation = recommendation
             self?.statusText = nextStatusText
@@ -300,13 +325,35 @@ final class CameraViewModel: NSObject, ObservableObject {
     }
 
     private func image(from pixelBuffer: CVPixelBuffer) -> UIImage? {
-        let image = CIImage(cvPixelBuffer: pixelBuffer)
+        let image = CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
 
         guard let cgImage = imageContext.createCGImage(image, from: image.extent) else {
             return nil
         }
 
-        return UIImage(cgImage: cgImage, scale: 1, orientation: .right)
+        return UIImage(cgImage: cgImage)
+    }
+
+    private func publishSimulationPreview() {
+        let settings = renderSettings
+        guard let photo = latestFrameImage,
+              let preview = Mini99SimulationRenderer.render(photo: photo, settings: settings, context: imageContext)
+        else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.previewSettings = settings
+            self?.simulationPreview = preview
+            self?.watchPreviewTransmitter.sendPreview(image: preview)
+        }
+    }
+
+    private func sceneEV100(from sampleBuffer: CMSampleBuffer) -> Double? {
+        guard let camera = captureDevice, !camera.isAdjustingExposure else { return nil }
+        let exif = CMGetAttachment(sampleBuffer, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any]
+        let aperture = (exif?[kCGImagePropertyExifFNumber as String] as? NSNumber)?.doubleValue ?? Double(camera.lensAperture)
+        let duration = (exif?[kCGImagePropertyExifExposureTime as String] as? NSNumber)?.doubleValue ?? camera.exposureDuration.seconds
+        let isoValues = exif?[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber]
+        let iso = isoValues?.first?.doubleValue ?? Double(camera.iso)
+        return Mini99Meter.ev100(aperture: aperture, duration: duration, iso: iso)
     }
 
     private func saveLatestFrame(includingRecommendation: Bool) {
@@ -314,13 +361,14 @@ final class CameraViewModel: NSObject, ObservableObject {
             return
         }
 
-        guard let frameImage = latestFrameImage else {
+        guard let frameImage = simulationPreview else {
             saveStatusText = "还没有可保存的画面"
             clearSaveStatusAfterDelay("还没有可保存的画面")
             return
         }
 
         let recommendation = recommendation
+        let simulation = previewSettings
 
         // 提交保存的瞬间给一次触觉反馈，确认按键已识别（即便后续保存在后台进行）
         captureFeedback.impactOccurred()
@@ -333,8 +381,8 @@ final class CameraViewModel: NSObject, ObservableObject {
             let finalStatus: String
             do {
                 let image = includingRecommendation
-                    ? PhotoExportRenderer.recommendationImage(photo: frameImage, recommendation: recommendation)
-                    : PhotoExportRenderer.framedPhoto(photo: frameImage)
+                    ? PhotoExportRenderer.recommendationImage(photo: frameImage, recommendation: recommendation, simulation: simulation)
+                    : PhotoExportRenderer.framedPhoto(photo: frameImage, simulation: simulation)
 
                 try await PhotoLibrarySaver.save(image)
                 finalStatus = includingRecommendation ? "已保存参数图" : "已保存相框照片"
@@ -368,8 +416,7 @@ final class CameraViewModel: NSObject, ObservableObject {
 
     private func publishUnsupportedDevice() {
         DispatchQueue.main.async { [weak self] in
-            self?.statusText = "本机型不支持自动测距"
-            self?.showsUnsupportedDeviceAlert = true
+            self?.statusText = "无法打开后置相机"
         }
     }
 
@@ -404,7 +451,13 @@ extension CameraViewModel: AVCaptureVideoDataOutputSampleBufferDelegate {
             return
         }
 
-        analyze(pixelBuffer: pixelBuffer)
+        let now = Date()
+        if now.timeIntervalSince(lastPreviewTime) >= 0.1 {
+            lastPreviewTime = now
+            latestFrameImage = image(from: pixelBuffer)
+            publishSimulationPreview()
+        }
+        analyze(pixelBuffer: pixelBuffer, sceneEV100: sceneEV100(from: sampleBuffer))
     }
 }
 

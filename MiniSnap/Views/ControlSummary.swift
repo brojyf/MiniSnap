@@ -8,6 +8,16 @@ struct ControlSummary: View {
     var body: some View {
         let bgOverexposed = recommendation.warnings.contains { $0.contains("背景高光") }
         VStack(alignment: .center, spacing: 4) {
+            if let meter = recommendation.meter {
+                Text("EV100 ≈ \(meter.ev100, specifier: "%.1f") · f/12.7 · ISO 800 · N 档参考 \(meter.shutterText())")
+                    .font(.caption2.monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            } else {
+                Text("画面明暗建议 · 曝光元数据暂不可用")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             if bgOverexposed {
                 Label("背景可能过曝", systemImage: "sun.max.trianglebadge.exclamationmark")
                     .font(.caption2.weight(.medium))

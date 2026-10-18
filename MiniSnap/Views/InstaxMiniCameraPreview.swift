@@ -4,6 +4,7 @@ import SwiftUI
 struct InstaxMiniCameraPreview: View {
     let session: AVCaptureSession
     var showsCameraPreview = true
+    var simulationPreview: UIImage? = nil
 
     var body: some View {
         GeometryReader { geometry in
@@ -27,7 +28,11 @@ struct InstaxMiniCameraPreview: View {
 
     @ViewBuilder
     private var previewContent: some View {
-        if showsCameraPreview {
+        if showsCameraPreview, let simulationPreview {
+            Image(uiImage: simulationPreview)
+                .resizable()
+                .scaledToFill()
+        } else if showsCameraPreview {
             CameraPreview(session: session)
         } else {
             Color.black
