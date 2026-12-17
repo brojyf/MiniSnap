@@ -4,15 +4,17 @@ struct SaveFeedbackOverlay: View {
     let saveStatusText: String?
     let isSavingPhoto: Bool
 
+    private var isSaved: Bool { saveStatusText?.hasPrefix("已保存") == true }
+
     var body: some View {
         VStack(spacing: 10) {
             if isSavingPhoto {
                 ProgressView()
                     .tint(.white)
             } else {
-                Image(systemName: saveStatusText?.hasPrefix("保存失败") == true ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Image(systemName: isSaved ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 34, weight: .semibold))
-                    .foregroundStyle(saveStatusText?.hasPrefix("保存失败") == true ? .orange : .green)
+                    .foregroundStyle(isSaved ? .green : .orange)
                     .symbolEffect(.bounce, value: saveStatusText)
             }
 

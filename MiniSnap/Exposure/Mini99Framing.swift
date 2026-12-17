@@ -42,6 +42,7 @@ enum Mini99Framing {
 
     static func videoZoomFactor(
         cameraHorizontalFieldOfViewDegrees: Double,
+        visibleWidthFraction: Double = 1,
         minimumZoomFactor: CGFloat,
         maximumZoomFactor: CGFloat
     ) -> CGFloat {
@@ -49,9 +50,9 @@ enum Mini99Framing {
             return minimumZoomFactor
         }
 
-        // 由水平 FOV 反推当前“全画幅等效焦距”
+        // 由水平 FOV 反推当前“全画幅等效焦距”；取景框只显示部分画面宽度，等效焦距按比例变长
         let halfAngle = degreesToRadians(cameraHorizontalFieldOfViewDegrees / 2)
-        let currentEquivalentFocal = fullFrameLandscapeWidthMillimeters / (2 * tan(halfAngle))
+        let currentEquivalentFocal = fullFrameLandscapeWidthMillimeters / (2 * tan(halfAngle) * visibleWidthFraction)
 
         guard currentEquivalentFocal.isFinite, currentEquivalentFocal > 0 else {
             return minimumZoomFactor

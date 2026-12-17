@@ -12,32 +12,23 @@ final class CameraViewModel: NSObject, ObservableObject {
     @Published private(set) var recommendation: ExposureRecommendation?
     @Published private(set) var measurement: SceneMeasurement?
     @Published private(set) var statusText = "等待相机权限"
-    @Published private(set) var automaticDistanceAvailable = false
-    @Published private(set) var automaticDistance: Double?
+    @Published private(set) var automaticDistance: Double? {
+        didSet { updateAnalysisDistance() }
+    }
     @Published private(set) var saveStatusText: String?
     @Published private(set) var isSavingPhoto = false
+    @Published var showsPhotoPermissionAlert = false
     @Published private(set) var simulationPreview: UIImage?
     @Published var simulation = Mini99Simulation() {
         didSet {
             let settings = simulation
             analysisQueue.async { [weak self] in
                 self?.renderSettings = settings
-                self?.publishSimulationPreview()
             }
         }
     }
-    @Published var manualDistancePreset: SubjectDistancePreset = .standard {
-        didSet {
-            if !automaticDistanceAvailable {
-                subjectDistance = manualDistancePreset.distanceMeters
-            }
-        }
-    }
-    @Published var subjectDistance = 2.0 {
-        didSet {
-            let distance = subjectDistance
-            analysisQueue.async { [weak self] in self?.analysisDistance = distance }
-        }
+    @Published var manualDistance = 1.5 {
+        didSet { updateAnalysisDistance() }
     }
 
     let session = AVCaptureSession()
@@ -55,16 +46,61 @@ final class CameraViewModel: NSObject, ObservableObject {
     private var isConfigured = false
     private var lastAnalysisTime = Date.distantPast
     private var latestSubjectBounds: CGRect?
-    private var latestFrameImage: UIImage?
     private var renderSettings = Mini99Simulation()
     private var previewSettings = Mini99Simulation()
     private var lastPreviewTime = Date.distantPast
     private var captureDevice: AVCaptureDevice?
-    private var analysisDistance = 2.0
+    private var analysisDistance = 1.5
+    private var lastDepthTime = Date.distantPast
+    private var distanceTracker = AutomaticDistanceTracker()
+    private var recommendationStabilizer = RecommendationStabilizer()
+    private var sessionObservers: [NSObjectProtocol] = []
+    private var wantsSessionRunning = false
+    private var isInterrupted = false
 
     override init() {
         authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
         super.init()
+        let center = NotificationCenter.default
+        sessionObservers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isInterrupted = true
+                self.clearAdvice()
+                self.statusText = "相机已暂停"
+            }
+        })
+        sessionObservers.append(center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isInterrupted = false
+                self?.statusText = "正在恢复相机"
+            }
+        })
+        sessionObservers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.clearAdvice()
+                self.statusText = "相机出错，正在重启"
+                self.sessionQueue.async {
+                    if self.isConfigured && !self.session.isRunning {
+                        self.session.startRunning()
+                    }
+                }
+            }
+        })
+    }
+
+    deinit {
+        sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private func clearAdvice() {
+        recommendation = nil
+        measurement = nil
+        analysisQueue.async {
+            self.recommendationStabilizer = RecommendationStabilizer()
+            self.distanceTracker = AutomaticDistanceTracker()
+        }
     }
 
     func requestAccessAndStart() {
@@ -87,6 +123,7 @@ final class CameraViewModel: NSObject, ObservableObject {
     }
 
     func start() {
+        wantsSessionRunning = true
         statusText = "正在启动相机"
 
         sessionQueue.async { [weak self] in
@@ -102,13 +139,19 @@ final class CameraViewModel: NSObject, ObservableObject {
                 self.session.startRunning()
             }
 
+            guard self.session.isRunning else { return }
+
             DispatchQueue.main.async {
-                self.statusText = "请将人脸放入画面"
+                guard self.wantsSessionRunning else { return }
+                UIApplication.shared.isIdleTimerDisabled = true
+                self.statusText = "请对准拍摄主体"
             }
         }
     }
 
     func stop() {
+        wantsSessionRunning = false
+        UIApplication.shared.isIdleTimerDisabled = false
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else { return }
             self.session.stopRunning()
@@ -227,8 +270,12 @@ final class CameraViewModel: NSObject, ObservableObject {
         let minZoom = camera.minAvailableVideoZoomFactor
         let maxZoom = camera.maxAvailableVideoZoomFactor
 
+        let dimensions = CMVideoFormatDescriptionGetDimensions(camera.activeFormat.formatDescription)
+        let visibleRect = CameraSamplingGeometry.viewfinderSensorRect(width: Int(dimensions.width), height: Int(dimensions.height))
+
         let zoomFactor = Mini99Framing.videoZoomFactor(
             cameraHorizontalFieldOfViewDegrees: Double(fieldOfView),
+            visibleWidthFraction: Double(visibleRect.width) / Double(dimensions.width),
             minimumZoomFactor: minZoom,
             maximumZoomFactor: maxZoom
         )
@@ -244,17 +291,15 @@ final class CameraViewModel: NSObject, ObservableObject {
 
     private func configureDepthOutputIfAvailable() {
         guard session.canAddOutput(depthOutput) else {
-            publishAutomaticDistanceAvailability(false)
             return
         }
 
         depthOutput.isFilteringEnabled = true
         depthOutput.setDelegate(self, callbackQueue: analysisQueue)
         session.addOutput(depthOutput)
-        publishAutomaticDistanceAvailability(true)
     }
 
-    private func analyze(pixelBuffer: CVPixelBuffer, sceneEV100: Double?) {
+    private func analyze(pixelBuffer: CVPixelBuffer, sceneEV100: @autoclosure () -> Double?) {
         let now = Date()
         guard now.timeIntervalSince(lastAnalysisTime) >= 0.3 else {
             return
@@ -309,35 +354,26 @@ final class CameraViewModel: NSObject, ObservableObject {
             subjectBounds: subjectBounds,
             subjectDetection: subjectDetection,
             distance: analysisDistance,
-            sceneEV100: sceneEV100
+            sceneEV100: sceneEV100()
         ) else {
             publishStatus("亮度分析失败")
             return
         }
 
-        let recommendation = ExposureAdvisor.decide(measurement.input)
+        let recommendation = recommendationStabilizer.stabilize(ExposureAdvisor.decide(measurement.input))
 
         DispatchQueue.main.async { [weak self] in
-            self?.measurement = measurement
-            self?.recommendation = recommendation
-            self?.statusText = nextStatusText
+            guard let self, !self.isInterrupted else { return }
+            self.measurement = measurement
+            self.recommendation = recommendation
+            self.statusText = nextStatusText
         }
     }
 
-    private func image(from pixelBuffer: CVPixelBuffer) -> UIImage? {
-        let image = CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
-
-        guard let cgImage = imageContext.createCGImage(image, from: image.extent) else {
-            return nil
-        }
-
-        return UIImage(cgImage: cgImage)
-    }
-
-    private func publishSimulationPreview() {
+    private func publishSimulationPreview(from pixelBuffer: CVPixelBuffer) {
         let settings = renderSettings
-        guard let photo = latestFrameImage,
-              let preview = Mini99SimulationRenderer.render(photo: photo, settings: settings, context: imageContext)
+        let photo = CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
+        guard let preview = Mini99SimulationRenderer.render(photo: photo, settings: settings, context: imageContext)
         else { return }
         DispatchQueue.main.async { [weak self] in
             self?.previewSettings = settings
@@ -379,6 +415,7 @@ final class CameraViewModel: NSObject, ObservableObject {
         // 渲染与编码均为重 CPU 操作，放到后台线程，避免冻结主线程影响连拍与 loading 动画
         Task.detached(priority: .userInitiated) {
             let finalStatus: String
+            let needsPhotoPermission: Bool
             do {
                 let image = includingRecommendation
                     ? PhotoExportRenderer.recommendationImage(photo: frameImage, recommendation: recommendation, simulation: simulation)
@@ -386,11 +423,17 @@ final class CameraViewModel: NSObject, ObservableObject {
 
                 try await PhotoLibrarySaver.save(image)
                 finalStatus = includingRecommendation ? "已保存参数图" : "已保存相框照片"
+                needsPhotoPermission = false
+            } catch PhotoSaveError.notAuthorized {
+                finalStatus = "没有相册写入权限"
+                needsPhotoPermission = true
             } catch {
                 finalStatus = "保存失败：\(error.localizedDescription)"
+                needsPhotoPermission = false
             }
 
             await MainActor.run {
+                self.showsPhotoPermissionAlert = needsPhotoPermission
                 self.saveStatusText = finalStatus
                 self.isSavingPhoto = false
                 self.clearSaveStatusAfterDelay(finalStatus)
@@ -420,20 +463,16 @@ final class CameraViewModel: NSObject, ObservableObject {
         }
     }
 
-    private func publishAutomaticDistanceAvailability(_ isAvailable: Bool) {
+    private func publishAutomaticDistance(_ distance: Double?) {
         DispatchQueue.main.async { [weak self] in
-            self?.automaticDistanceAvailable = isAvailable
-            if isAvailable == false {
-                self?.subjectDistance = self?.manualDistancePreset.distanceMeters ?? 1.5
-            }
+            guard let self, self.automaticDistance != distance else { return }
+            self.automaticDistance = distance
         }
     }
 
-    private func publishAutomaticDistance(_ distance: Double) {
-        DispatchQueue.main.async { [weak self] in
-            self?.automaticDistance = distance
-            self?.subjectDistance = distance
-        }
+    private func updateAnalysisDistance() {
+        let distance = automaticDistance ?? manualDistance
+        analysisQueue.async { [weak self] in self?.analysisDistance = distance }
     }
 
     private func updateDeniedStatus() {
@@ -454,8 +493,7 @@ extension CameraViewModel: AVCaptureVideoDataOutputSampleBufferDelegate {
         let now = Date()
         if now.timeIntervalSince(lastPreviewTime) >= 0.1 {
             lastPreviewTime = now
-            latestFrameImage = image(from: pixelBuffer)
-            publishSimulationPreview()
+            publishSimulationPreview(from: pixelBuffer)
         }
         analyze(pixelBuffer: pixelBuffer, sceneEV100: sceneEV100(from: sampleBuffer))
     }
@@ -468,13 +506,13 @@ extension CameraViewModel: AVCaptureDepthDataOutputDelegate {
         timestamp: CMTime,
         connection: AVCaptureConnection
     ) {
-        guard
-            let latestSubjectBounds,
-            let distance = DepthDistanceEstimator.distanceMeters(from: depthData, subjectBounds: latestSubjectBounds)
-        else {
+        let now = Date()
+        guard let latestSubjectBounds, now.timeIntervalSince(lastDepthTime) >= 0.2 else {
             return
         }
 
-        publishAutomaticDistance(distance)
+        lastDepthTime = now
+        let reading = DepthDistanceEstimator.distanceMeters(from: depthData, subjectBounds: latestSubjectBounds)
+        publishAutomaticDistance(distanceTracker.update(reading: reading, at: now))
     }
 }

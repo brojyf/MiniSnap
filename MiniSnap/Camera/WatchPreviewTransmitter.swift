@@ -46,9 +46,11 @@ final class WatchPreviewTransmitter: NSObject {
         }
     }
 
-    private func previewData(from image: UIImage) -> Data? {
+    func previewData(from image: UIImage) -> Data? {
         let targetSize = CGSize(width: 180, height: 240)
-        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let resized = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: targetSize))
         }

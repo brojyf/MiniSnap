@@ -99,6 +99,23 @@ final class ExposureAdvisorTests: XCTestCase {
     }
 
     @MainActor
+    func testZoomMatchesMini99ViewInsideTheCroppedViewfinder() {
+        let visibleRect = CameraSamplingGeometry.viewfinderSensorRect(width: 1920, height: 1080)
+        let visibleWidthFraction = Double(visibleRect.width) / 1920
+        let cameraHalfWidth = tan(90.0 / 2 * .pi / 180)
+        let zoomFactor = Mini99Framing.videoZoomFactor(
+            cameraHorizontalFieldOfViewDegrees: 90,
+            visibleWidthFraction: visibleWidthFraction,
+            minimumZoomFactor: 1,
+            maximumZoomFactor: 5
+        )
+
+        // 取景框内真正可见的长边视角应等于 Mini 99 的 54.6°
+        let visibleDegrees = 2 * atan(cameraHalfWidth * visibleWidthFraction / Double(zoomFactor)) * 180 / .pi
+        XCTAssertEqual(visibleDegrees, Mini99Framing.landscapeHorizontalFieldOfViewDegrees, accuracy: 0.5)
+    }
+
+    @MainActor
     func testMini99FramingDoesNotZoomWhenCameraIsAlreadyNarrower() {
         let zoomFactor = Mini99Framing.videoZoomFactor(
             cameraHorizontalFieldOfViewDegrees: 45,
@@ -186,7 +203,6 @@ final class ExposureAdvisorTests: XCTestCase {
         )
 
         XCTAssertEqual(recommendation.control.focusMode, .macro)
-        XCTAssertEqual(recommendation.control.focusMode.rangeText, "0.3-0.6")
     }
 
     @MainActor
@@ -233,7 +249,7 @@ final class ExposureAdvisorTests: XCTestCase {
         )
 
         XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .normal, focusMode: .standard, ev: .n, flash: .fill))
-        XCTAssertTrue(recommendation.reasons.contains("Fill 闪光可补近处阴影并保留背景曝光"))
+        XCTAssertTrue(recommendation.reasons.contains("强制闪光可补近处阴影并保留背景曝光"))
     }
 
     @MainActor
@@ -301,6 +317,90 @@ final class ExposureAdvisorTests: XCTestCase {
 
         XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .normal, focusMode: .standard, ev: .dMinus, flash: .off))
         XCTAssertTrue(recommendation.warnings.contains("背景高光有过曝风险"))
+    }
+
+    @MainActor
+    func testBacklitPersonBeyondFlashRangeKeepsFaceExposureFirst() {
+        for detection in [SubjectDetection.face, .person] {
+            let recommendation = ExposureAdvisor.decide(
+                ExposureInput(faceLuma: 0.3, sceneLuma: 0.72, highlightRatio: 0.18, faceAreaRatio: 0.02,
+                              distance: 4, hasFace: detection == .face, subjectDetection: detection)
+            )
+
+            XCTAssertEqual(recommendation.control, ExposureControl(shootingMode: .normal, focusMode: .landscape, ev: .l, flash: .off))
+        }
+    }
+
+    @MainActor
+    func testBacklitSceneWithoutPersonBeyondFlashRangeStillProtectsBackground() {
+        let recommendation = ExposureAdvisor.decide(
+            ExposureInput(faceLuma: 0.3, sceneLuma: 0.72, highlightRatio: 0.18, faceAreaRatio: 0.02, distance: 4, hasFace: false)
+        )
+
+        XCTAssertEqual(recommendation.control.ev, .dMinus)
+        XCTAssertEqual(recommendation.control.flash, .off)
+    }
+
+    @MainActor
+    func testPersonWithoutVisibleFaceIsNotDescribedAsCenterSubject() {
+        let recommendation = ExposureAdvisor.decide(
+            ExposureInput(faceLuma: 0.5, sceneLuma: 0.5, highlightRatio: 0.03, faceAreaRatio: 0.2,
+                          distance: 2, hasFace: false, subjectDetection: .person)
+        )
+
+        XCTAssertTrue(recommendation.reasons.contains("人物与背景亮度平衡"))
+    }
+
+    @MainActor
+    func testDimLightUsesFlashWhenReachable() {
+        for detection in [SubjectDetection.face, .person, .centerSubject] {
+            let result = ExposureAdvisor.decide(ExposureInput(faceLuma: 0.5, sceneLuma: 0.5, highlightRatio: 0.02, faceAreaRatio: 0.05, distance: 1.5, hasFace: detection == .face, subjectDetection: detection, sceneEV100: 8))
+            XCTAssertEqual(result.control, ExposureControl(shootingMode: .normal, focusMode: .standard, ev: .n, flash: .fill))
+            XCTAssertNil(result.primaryWarning)
+        }
+        let distant = ExposureAdvisor.decide(ExposureInput(faceLuma: 0.5, sceneLuma: 0.5, highlightRatio: 0.02, faceAreaRatio: 0.05, distance: 4, sceneEV100: 8))
+        XCTAssertEqual(distant.control.flash, .off)
+        XCTAssertEqual(distant.primaryWarning, "快门较慢，请稳住相机")
+    }
+
+    @MainActor
+    func testFlashLocalizedNames() {
+        XCTAssertEqual(FlashMode.fill.localizedName, "强制")
+        XCTAssertEqual(FlashMode.off.localizedName, "关闭")
+    }
+
+    @MainActor
+    func testDarkSubjectWithClippingUsesFlashWithoutBrightening() {
+        let result = ExposureAdvisor.decide(ExposureInput(faceLuma: 0.30, sceneLuma: 0.38, highlightRatio: 0.26, faceAreaRatio: 0.05, distance: 1.5, sceneEV100: 12))
+        XCTAssertEqual(result.control.ev, .n)
+        XCTAssertEqual(result.control.flash, .fill)
+        XCTAssertEqual(result.primaryWarning, "背景可能过曝")
+        XCTAssertTrue(result.reasons.contains("背景高光较多，不提高曝光，由闪光补亮人脸"))
+    }
+
+    @MainActor
+    func testBulbLimitAndHoldTime() {
+        func result(_ ev: Double) -> ExposureRecommendation {
+            ExposureAdvisor.decide(ExposureInput(faceLuma: 0.5, sceneLuma: 0.5, highlightRatio: 0.02, faceAreaRatio: 0.05, distance: 4, sceneEV100: ev))
+        }
+        XCTAssertEqual(result(0.5).control, ExposureControl(shootingMode: .normal, focusMode: .landscape, ev: .l, flash: .off))
+        XCTAssertEqual(result(0.5).primaryWarning, "光线太暗，请增加照明")
+        XCTAssertEqual(result(3).control.shootingMode, .bulb)
+        XCTAssertEqual(result(3).primaryWarning, "B 门按住快门约 \(Mini99Meter(ev100: 3).shutterText())，需固定相机")
+    }
+
+    @MainActor
+    func testPrimaryWarningPutsFilmWastingRisksFirst() {
+        func warning(luma: Double = 0.5, highlight: Double = 0.02, distance: Double, ev100: Double) -> String? {
+            ExposureAdvisor.decide(ExposureInput(faceLuma: luma, sceneLuma: luma, highlightRatio: highlight,
+                                                 faceAreaRatio: 0.1, distance: distance, sceneEV100: ev100)).primaryWarning
+        }
+
+        XCTAssertEqual(warning(highlight: 0.3, distance: 0.24, ev100: 12), "距离太近，请退到 0.3 米外")
+        XCTAssertEqual(warning(highlight: 0.3, distance: 3.4, ev100: 2), "B 门按住快门约 \(Mini99Meter(ev100: 2).shutterText())，需固定相机")
+        XCTAssertEqual(warning(highlight: 0.3, distance: 1.5, ev100: 12), "背景可能过曝")
+        XCTAssertEqual(warning(distance: 1.5, ev100: 5), "快门较慢，请稳住相机")
+        XCTAssertNil(warning(distance: 1.5, ev100: 12))
     }
 
     @MainActor

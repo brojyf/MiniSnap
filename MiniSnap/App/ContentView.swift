@@ -2,6 +2,7 @@ import AVFoundation
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.openURL) private var openURL
     @StateObject private var camera = CameraViewModel()
     @State private var showsInspector = false
     @StateObject private var motionRotation = MotionRotationObserver()
@@ -18,10 +19,7 @@ struct ContentView: View {
 
                 VStack(spacing: 0) {
                     HStack {
-                        AppTitleView(
-                            recommendation: previewRecommendation ?? camera.recommendation,
-                            rotationAngle: motionRotation.rotationAngle
-                        )
+                        AppTitleView()
                         Button {
                             showsInspector = true
                         } label: {
@@ -34,6 +32,15 @@ struct ContentView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 12)
 
+                    if camera.authorizationStatus == .authorized || previewRecommendation != nil {
+                        Text("音量− 存照片 · 音量＋ 存参数图")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18)
+                    }
+
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -44,6 +51,8 @@ struct ContentView: View {
                     authorizationStatus: previewRecommendation == nil ? camera.authorizationStatus : .authorized,
                     statusText: camera.statusText,
                     rotationAngle: motionRotation.rotationAngle,
+                    distanceText: ControlSummary.distanceText(automatic: camera.automaticDistance, manual: camera.manualDistance),
+                    onDistanceTap: { showsInspector = true },
                     requestAccess: camera.requestAccessAndStart
                 )
                 .padding(.horizontal, InstaxMiniLayout.bottomPanelPadding)
@@ -63,6 +72,12 @@ struct ContentView: View {
         .animation(.snappy(duration: 0.28), value: camera.saveStatusText)
         .sheet(isPresented: $showsInspector) {
             Mini99Inspector(camera: camera)
+        }
+        .alert("需要相册权限", isPresented: $camera.showsPhotoPermissionAlert) {
+            Button("打开设置") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请在系统设置中允许 MiniSnap 添加照片，才能保存相框照片和参数图。")
         }
         .task {
             motionRotation.start()
@@ -105,9 +120,6 @@ struct ContentView: View {
 }
 
 private struct AppTitleView: View {
-    let recommendation: ExposureRecommendation?
-    let rotationAngle: Angle
-
     var body: some View {
         HStack {
             Text("MiniSnap")
@@ -115,39 +127,7 @@ private struct AppTitleView: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
             Spacer()
-            if let recommendation {
-                AdaptiveModeLabel(
-                    title: recommendation.control.shootingMode.localizedName,
-                    rotationAngle: rotationAngle
-                )
-            }
         }
-    }
-}
-
-private struct AdaptiveModeLabel: View {
-    let title: String
-    let rotationAngle: Angle
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "camera.aperture")
-                .rotationEffect(rotationAngle)
-            HStack(spacing: 0) {
-                ForEach(Array(orientedCharacters.enumerated()), id: \.offset) { _, character in
-                    Text(String(character))
-                        .rotationEffect(rotationAngle)
-                }
-            }
-        }
-        .font(.headline.weight(.semibold))
-        .foregroundStyle(.white)
-        .animation(.easeInOut(duration: 0.34), value: rotationAngle)
-    }
-
-    private var orientedCharacters: [Character] {
-        let characters = Array(title)
-        return rotationAngle.degrees > 0 ? characters.reversed() : characters
     }
 }
 

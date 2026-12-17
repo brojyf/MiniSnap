@@ -495,8 +495,8 @@
 				DEVELOPMENT_TEAM = LD7WFSC77B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "MiniSnap uses the camera to detect faces and measure exposure.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "MiniSnap saves framed photos and exposure recommendation images to your photo library.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "MiniSnap 需要使用相机检测人脸和场景亮度，为 Mini 99 推荐拍摄参数。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "MiniSnap 需要把相框照片和参数图保存到你的相册。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -529,8 +529,8 @@
 				DEVELOPMENT_TEAM = LD7WFSC77B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "MiniSnap uses the camera to detect faces and measure exposure.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "MiniSnap saves framed photos and exposure recommendation images to your photo library.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "MiniSnap 需要使用相机检测人脸和场景亮度，为 Mini 99 推荐拍摄参数。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "MiniSnap 需要把相框照片和参数图保存到你的相册。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

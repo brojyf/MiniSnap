@@ -29,9 +29,9 @@ enum FlashMode: String, CaseIterable, Identifiable {
     nonisolated var localizedName: String {
         switch self {
         case .fill:
-            "开"
+            "强制"
         case .off:
-            "关"
+            "关闭"
         }
     }
 }
@@ -79,17 +79,6 @@ enum Mini99FocusMode: String, CaseIterable, Identifiable {
         }
     }
 
-    nonisolated var rangeText: String {
-        switch self {
-        case .macro:
-            "0.3-0.6"
-        case .standard:
-            "0.6-3"
-        case .landscape:
-            "3-∞"
-        }
-    }
-
     static func recommended(for distance: Double) -> Mini99FocusMode {
         if distance < 0.6 {
             return .macro
@@ -100,36 +89,6 @@ enum Mini99FocusMode: String, CaseIterable, Identifiable {
         }
 
         return .landscape
-    }
-}
-
-enum SubjectDistancePreset: String, CaseIterable, Identifiable {
-    case close
-    case standard
-    case far
-
-    var id: String { rawValue }
-
-    var localizedName: String {
-        switch self {
-        case .close:
-            "近"
-        case .standard:
-            "中"
-        case .far:
-            "远"
-        }
-    }
-
-    var distanceMeters: Double {
-        switch self {
-        case .close:
-            0.45
-        case .standard:
-            1.5
-        case .far:
-            3.2
-        }
     }
 }
 
@@ -146,17 +105,6 @@ enum SubjectDetection: String, Equatable {
             "人物"
         case .centerSubject:
             "中心"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .face:
-            "face.smiling"
-        case .person:
-            "person.fill"
-        case .centerSubject:
-            "viewfinder"
         }
     }
 }
@@ -205,6 +153,7 @@ struct ExposureRecommendation: Equatable {
     let reasons: [String]
     let warnings: [String]
     var meter: Mini99Meter? = nil
+    var primaryWarning: String? = nil
 }
 
 enum ExposureAdvisor {
@@ -223,7 +172,11 @@ enum ExposureAdvisor {
             && faceSceneDelta < -0.04
             && !highContrast
         let focusMode = Mini99FocusMode.recommended(for: input.distance)
-        let subjectName = input.hasFace ? "人脸" : "画面中心主体"
+        let subjectName = switch input.subjectDetection {
+        case .face: "人脸"
+        case .person: "人物"
+        case .centerSubject: "画面中心主体"
+        }
 
         let control: ExposureControl
         var reasons: [String] = []
@@ -231,20 +184,28 @@ enum ExposureAdvisor {
         if backlit {
             reasons.append("检测到逆光")
             reasons.append("\(subjectName)亮度低于背景")
-            reasons.append(flashReachable ? "开启补光闪光优于提高曝光" : "主体超出闪光范围，换角度或为主体增加照明")
 
-            if input.sceneLuma > 0.6 {
-                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .dMinus, flash: flashReachable ? .fill : .off)
+            if !flashReachable && input.subjectDetection != .centerSubject {
+                reasons.append("闪光无法有效补光，提高曝光以优先保证\(subjectName)")
+                reasons.append("背景可能过曝，可换角度或为\(subjectName)增加照明")
+                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: .off)
             } else {
-                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .d, flash: flashReachable ? .fill : .off)
+                reasons.append(flashReachable ? "强制闪光补光优于提高曝光" : "主体超出闪光范围，换角度或为主体增加照明")
+                control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: input.sceneLuma > 0.6 ? .dMinus : .d, flash: flashReachable ? .fill : .off)
             }
         } else if lowLight {
             reasons.append("环境亮度较低")
 
             if veryLowLight && input.distance > 2.7 {
-                reasons.append("环境过暗且主体超过闪光有效距离")
-                reasons.append("B 门比闪光更适合保留夜景背景")
-                control = ExposureControl(shootingMode: .bulb, focusMode: focusMode, ev: .n, flash: .off)
+                if meter?.exceedsBulbLimit == true {
+                    reasons.append("环境光过暗，参考曝光超过 B 门 10 秒上限")
+                    reasons.append("增加照明，或靠近到 2.7 米内使用闪光")
+                    control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: .off)
+                } else {
+                    reasons.append("环境过暗且主体超过闪光有效距离")
+                    reasons.append("B 门比闪光更适合保留夜景背景")
+                    control = ExposureControl(shootingMode: .bulb, focusMode: focusMode, ev: .n, flash: .off)
+                }
             } else if input.distance < 0.3 {
                 reasons.append("主体低于相机最近合焦距离")
                 reasons.append("先后退到 0.3 米外再使用闪光")
@@ -257,14 +218,18 @@ enum ExposureAdvisor {
                 reasons.append("距离较远，闪光效果有限；普通模式关闭闪光并稳住相机")
                 control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: .off)
             }
+        } else if let meter, meter.needsSupport && flashReachable {
+            reasons.append("环境光偏暗，参考快门约 \(meter.shutterText())")
+            reasons.append("强制闪光可避免手抖模糊和偏色")
+            control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .n, flash: .fill)
         } else if closeShadowFillUseful {
             reasons.append("\(subjectName)略暗且在闪光有效距离内")
-            reasons.append("Fill 闪光可补近处阴影并保留背景曝光")
+            reasons.append("强制闪光可补近处阴影并保留背景曝光")
             control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .n, flash: .fill)
         } else if faceDark {
             reasons.append("\(subjectName)偏暗")
-            reasons.append("优先提高\(subjectName)曝光")
-            control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: .l, flash: flashReachable ? .fill : .off)
+            reasons.append(highContrast && flashReachable ? "背景高光较多，不提高曝光，由闪光补亮\(subjectName)" : "优先提高\(subjectName)曝光")
+            control = ExposureControl(shootingMode: .normal, focusMode: focusMode, ev: highContrast && flashReachable ? .n : .l, flash: flashReachable ? .fill : .off)
         } else if input.sceneLuma > 0.7 && highContrast {
             reasons.append("环境高亮且对比强")
             reasons.append("降低曝光以保护背景高光")
@@ -281,8 +246,34 @@ enum ExposureAdvisor {
             confidence: confidence(for: input, backlit: backlit, lowLight: lowLight, faceDark: faceDark, highContrast: highContrast),
             reasons: reasons,
             warnings: warnings(for: input) + (meter?.warnings ?? []),
-            meter: meter
+            meter: meter,
+            primaryWarning: primaryWarning(for: input, control: control, meter: meter)
         )
+    }
+
+    // 主界面只显示一条，按“不处理就会废片”的程度排序
+    private static func primaryWarning(for input: ExposureInput, control: ExposureControl, meter: Mini99Meter?) -> String? {
+        if input.distance < 0.3 {
+            return "距离太近，请退到 0.3 米外"
+        }
+
+        if meter?.exceedsBulbLimit == true && control.flash == .off {
+            return "光线太暗，请增加照明"
+        }
+
+        if control.shootingMode == .bulb {
+            return meter.map { "B 门按住快门约 \($0.shutterText())，需固定相机" } ?? "B 门需要三脚架或固定支撑"
+        }
+
+        if input.highlightRatio > 0.25 {
+            return "背景可能过曝"
+        }
+
+        if meter?.needsSupport == true, control.flash == .off || control.shootingMode == .indoor {
+            return "快门较慢，请稳住相机"
+        }
+
+        return nil
     }
 
     private static func confidence(
@@ -336,7 +327,7 @@ enum ExposureAdvisor {
             warnings.append("低于 0.3 米，Mini 99 可能无法合焦")
         }
 
-        if (input.sceneEV100.map { Mini99Meter(ev100: $0).needsBulb } ?? (input.sceneLuma < 0.12)) && input.distance > 2.7 {
+        if (input.sceneEV100.map { Mini99Meter(ev100: $0).needsBulb && !Mini99Meter(ev100: $0).exceedsBulbLimit } ?? (input.sceneLuma < 0.12)) && input.distance > 2.7 {
             warnings.append("B 门需要桌面或三脚架稳定相机")
         }
 

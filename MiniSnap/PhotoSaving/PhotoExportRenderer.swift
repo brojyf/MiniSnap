@@ -38,6 +38,8 @@ nonisolated enum PhotoExportRenderer {
     nonisolated static func framedPhoto(photo: UIImage, simulation: Mini99Simulation? = nil) -> UIImage {
         let layout = makeLayout()
         let format = UIGraphicsImageRendererFormat()
+        // 按画布像素导出，避免屏幕倍率放大文件。
+        format.scale = 1
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: layout.canvasSize, format: format)
 
@@ -50,6 +52,8 @@ nonisolated enum PhotoExportRenderer {
     nonisolated static func recommendationImage(photo: UIImage, recommendation: ExposureRecommendation?, simulation: Mini99Simulation? = nil) -> UIImage {
         let layout = makeLayout()
         let format = UIGraphicsImageRendererFormat()
+        // 按画布像素导出，避免屏幕倍率放大文件。
+        format.scale = 1
         format.opaque = false
         let renderer = UIGraphicsImageRenderer(size: layout.canvasSize, format: format)
 
@@ -87,8 +91,8 @@ nonisolated enum PhotoExportRenderer {
         let control = recommendation.control
         let items = [
             ("模式", control.shootingMode.localizedName),
-            ("距离", control.focusMode.rangeText),
-            ("曝光", control.ev.rawValue),
+            ("镜头环", control.focusMode.localizedName),
+            ("亮度", control.ev.rawValue),
             ("闪光", control.flash.localizedName)
         ]
 

@@ -4,34 +4,48 @@ struct ControlSummary: View {
     let recommendation: ExposureRecommendation
     let subjectDetection: SubjectDetection
     let rotationAngle: Angle
+    let distanceText: String
+    let onDistanceTap: () -> Void
+
+    static func distanceText(automatic: Double?, manual: Double) -> String {
+        if let automatic { return String(format: "自动 %.1f m", automatic) }
+        return String(format: "手动 %.1f m", manual)
+    }
+
+    static func headline(for recommendation: ExposureRecommendation, subjectDetection: SubjectDetection) -> String {
+        let subject = subjectDetection.localizedName
+        guard let meter = recommendation.meter else { return "\(subject)测光 · 仅按画面明暗估算" }
+        if recommendation.control.shootingMode == .bulb {
+            return "\(subject)测光 · B 门按住约 \(meter.shutterText())"
+        }
+        return "\(subject)测光 · 参考快门 \(meter.shutterText(exposure: recommendation.control.ev))"
+    }
 
     var body: some View {
-        let bgOverexposed = recommendation.warnings.contains { $0.contains("背景高光") }
         VStack(alignment: .center, spacing: 4) {
-            if let meter = recommendation.meter {
-                Text("EV100 ≈ \(meter.ev100, specifier: "%.1f") · f/12.7 · ISO 800 · N 档参考 \(meter.shutterText())")
-                    .font(.caption2.monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            } else {
-                Text("画面明暗建议 · 曝光元数据暂不可用")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            if bgOverexposed {
-                Label("背景可能过曝", systemImage: "sun.max.trianglebadge.exclamationmark")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.orange)
-            }
+            Text(Self.headline(for: recommendation, subjectDetection: subjectDetection))
+                .font(.caption2.monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             HStack(spacing: 8) {
                 SummaryTile(
-                    title: "距离",
-                    value: recommendation.control.focusMode.rangeText,
-                    systemImage: "scope",
+                    title: "模式",
+                    value: recommendation.control.shootingMode.localizedName,
+                    systemImage: "camera.aperture",
                     rotationAngle: rotationAngle
                 )
+                Button(action: onDistanceTap) {
+                    SummaryTile(
+                        title: "镜头环",
+                        value: recommendation.control.focusMode.localizedName,
+                        detail: distanceText,
+                        systemImage: "scope",
+                        rotationAngle: rotationAngle
+                    )
+                }
+                .buttonStyle(.plain)
                 SummaryTile(
-                    title: "曝光",
+                    title: "亮度",
                     value: recommendation.control.ev.rawValue,
                     systemImage: "plusminus",
                     rotationAngle: rotationAngle
@@ -42,16 +56,8 @@ struct ControlSummary: View {
                     systemImage: "bolt.fill",
                     rotationAngle: rotationAngle
                 )
-                SummaryTile(
-                    title: "主体",
-                    value: subjectDetection.localizedName,
-                    systemImage: subjectDetection.systemImage,
-                    rotationAngle: rotationAngle
-                )
             }
         }
-        .padding(bgOverexposed ? 8 : 0)
-        .background(bgOverexposed ? Color.yellow.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 }
@@ -79,6 +85,7 @@ struct SummaryTile: View {
                     .lineLimit(1)
             }
         }
+        .accessibilityElement(children: .combine)
         .frame(maxWidth: .infinity, minHeight: 66, maxHeight: 66, alignment: .leading)
         .padding(8)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

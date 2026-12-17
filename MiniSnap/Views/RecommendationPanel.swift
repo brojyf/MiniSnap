@@ -7,7 +7,10 @@ struct RecommendationPanel: View {
     let authorizationStatus: AVAuthorizationStatus
     let statusText: String
     let rotationAngle: Angle
+    let distanceText: String
+    let onDistanceTap: () -> Void
     let requestAccess: () -> Void
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -17,7 +20,9 @@ struct RecommendationPanel: View {
                     ControlSummary(
                         recommendation: recommendation,
                         subjectDetection: subjectDetection,
-                        rotationAngle: rotationAngle
+                        rotationAngle: rotationAngle,
+                        distanceText: distanceText,
+                        onDistanceTap: onDistanceTap
                     )
                 } else {
                     WaitingForFaceView(statusText: statusText)
@@ -33,8 +38,9 @@ struct RecommendationPanel: View {
                 PermissionContent(
                     title: "相机权限未开启",
                     message: "请在系统设置中允许 MiniSnap 使用相机。",
-                    buttonTitle: "重新检查",
-                    action: requestAccess
+                    buttonTitle: "打开设置",
+                    buttonImage: "gear",
+                    action: { openURL(URL(string: UIApplication.openSettingsURLString)!) }
                 )
             }
         }
@@ -45,6 +51,25 @@ struct RecommendationPanel: View {
             .regularMaterial,
             in: RoundedRectangle(cornerRadius: InstaxMiniLayout.bottomPanelCornerRadius, style: .continuous)
         )
+        .overlay(alignment: .top) {
+            if authorizationStatus == .authorized, let warning = recommendation?.primaryWarning {
+                PrimaryWarningBadge(text: warning)
+                    .offset(y: -38)
+            }
+        }
+    }
+}
+
+private struct PrimaryWarningBadge: View {
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.black)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.yellow, in: Capsule())
     }
 }
 
@@ -52,6 +77,7 @@ private struct PermissionContent: View {
     let title: String
     let message: String
     let buttonTitle: String
+    var buttonImage = "camera.fill"
     let action: () -> Void
 
     var body: some View {
@@ -62,7 +88,7 @@ private struct PermissionContent: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Button(action: action) {
-                Label(buttonTitle, systemImage: "camera.fill")
+                Label(buttonTitle, systemImage: buttonImage)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -77,13 +103,10 @@ private struct WaitingForFaceView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "face.dashed")
+            Image(systemName: "viewfinder")
                 .font(.title2)
-            Text("对准人脸")
-                .font(.headline.weight(.semibold))
             Text(statusText)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+                .font(.headline.weight(.semibold))
                 .lineLimit(1)
         }
         .foregroundStyle(.secondary)

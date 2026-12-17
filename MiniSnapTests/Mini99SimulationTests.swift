@@ -9,10 +9,10 @@ final class Mini99SimulationTests: XCTestCase {
 
     func testEveryEffectRendersSamePortraitCropAndChangesPixels() throws {
         let source = grayImage()
-        let original = try XCTUnwrap(Mini99SimulationRenderer.render(photo: source, settings: Mini99Simulation(), context: context))
+        let original = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(source), settings: Mini99Simulation(), context: context))
         let originalPixel = pixel(original, at: CGPoint(x: 30, y: 40))
         for effect in Mini99ColorEffect.allCases where effect != .original {
-            let result = try XCTUnwrap(Mini99SimulationRenderer.render(photo: source, settings: Mini99Simulation(effect: effect), context: context))
+            let result = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(source), settings: Mini99Simulation(effect: effect), context: context))
             XCTAssertEqual(result.size.width / result.size.height, 46.0 / 62, accuracy: 0.02)
             XCTAssertEqual(result.size, original.size)
             let sample = pixel(result, at: CGPoint(x: 30, y: 40))
@@ -24,7 +24,7 @@ final class Mini99SimulationTests: XCTestCase {
     func testExposureDialBrightnessIsOrdered() throws {
         var brightness: [Double] = []
         for exposure in [ExposureValue.dMinus, .d, .n, .l, .lPlus] {
-            let result = try XCTUnwrap(Mini99SimulationRenderer.render(photo: grayImage(), settings: Mini99Simulation(exposure: exposure), context: context))
+            let result = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(grayImage()), settings: Mini99Simulation(exposure: exposure), context: context))
             brightness.append(pixel(result, at: CGPoint(x: 30, y: 40)).0)
         }
         for index in 1..<brightness.count {
@@ -34,8 +34,8 @@ final class Mini99SimulationTests: XCTestCase {
 
     func testVignetteDarkensCornersMoreThanCenter() throws {
         let source = grayImage()
-        let plain = try XCTUnwrap(Mini99SimulationRenderer.render(photo: source, settings: Mini99Simulation(), context: context))
-        let vignette = try XCTUnwrap(Mini99SimulationRenderer.render(photo: source, settings: Mini99Simulation(vignette: true), context: context))
+        let plain = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(source), settings: Mini99Simulation(), context: context))
+        let vignette = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(source), settings: Mini99Simulation(vignette: true), context: context))
         let cornerLoss = pixel(plain, at: CGPoint(x: 1, y: 1)).0 - pixel(vignette, at: CGPoint(x: 1, y: 1)).0
         let center = CGPoint(x: vignette.size.width / 2, y: vignette.size.height / 2)
         let centerLoss = pixel(plain, at: center).0 - pixel(vignette, at: center).0
@@ -44,8 +44,8 @@ final class Mini99SimulationTests: XCTestCase {
 
     func testRenderingIsDeterministicForPreviewAndExport() throws {
         let settings = Mini99Simulation(effect: .lightLeak, exposure: .d, vignette: true)
-        let first = try XCTUnwrap(Mini99SimulationRenderer.render(photo: grayImage(), settings: settings, context: context))
-        let second = try XCTUnwrap(Mini99SimulationRenderer.render(photo: grayImage(), settings: settings, context: context))
+        let first = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(grayImage()), settings: settings, context: context))
+        let second = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(grayImage()), settings: settings, context: context))
         XCTAssertEqual(first.pngData(), second.pngData())
     }
 
@@ -66,7 +66,7 @@ final class Mini99SimulationTests: XCTestCase {
             for (index, effect) in effects.enumerated() {
                 let origin = CGPoint(x: (index % 4) * 230, y: (index / 4) * 350)
                 let settings = Mini99Simulation(effect: effect, vignette: index == 6)
-                let result = Mini99SimulationRenderer.render(photo: source, settings: settings, context: context)!
+                let result = Mini99SimulationRenderer.render(photo: ciImage(source), settings: settings, context: context)!
                 result.draw(in: CGRect(origin: origin, size: CGSize(width: 230, height: 310)))
                 (effect.rawValue as NSString).draw(at: CGPoint(x: origin.x + 12, y: origin.y + 320), withAttributes: [.foregroundColor: UIColor.black, .font: UIFont.systemFont(ofSize: 18)])
             }
@@ -102,7 +102,7 @@ final class Mini99SimulationTests: XCTestCase {
     @MainActor
     func testFilteredImageExportsWithSimulationLabel() throws {
         let settings = Mini99Simulation(effect: .warmTone, exposure: .d, vignette: true)
-        let simulated = try XCTUnwrap(Mini99SimulationRenderer.render(photo: grayImage(), settings: settings, context: context))
+        let simulated = try XCTUnwrap(Mini99SimulationRenderer.render(photo: ciImage(grayImage()), settings: settings, context: context))
         let framed = PhotoExportRenderer.framedPhoto(photo: simulated, simulation: settings)
         XCTAssertEqual(framed.size, CGSize(width: 1176, height: 1816))
         let expected = pixel(simulated, at: CGPoint(x: simulated.size.width / 2, y: simulated.size.height / 2))
@@ -114,6 +114,10 @@ final class Mini99SimulationTests: XCTestCase {
         attachment.name = "Mini99 simulated export"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func ciImage(_ image: UIImage) -> CIImage {
+        CIImage(image: image)!
     }
 
     private func grayImage() -> UIImage {

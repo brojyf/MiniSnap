@@ -34,14 +34,13 @@ nonisolated struct Mini99Simulation: Equatable {
 }
 
 nonisolated enum Mini99SimulationRenderer {
-    static func render(photo: UIImage, settings: Mini99Simulation, context: CIContext) -> UIImage? {
-        guard let source = CIImage(image: photo) else { return nil }
-        let extent = source.extent
+    static func render(photo: CIImage, settings: Mini99Simulation, context: CIContext) -> UIImage? {
+        let extent = photo.extent
         let ratio = CGFloat(46.0 / 62.0)
         let width = min(extent.width, extent.height * ratio)
         let height = width / ratio
         let crop = CGRect(x: extent.midX - width / 2, y: extent.midY - height / 2, width: width, height: height)
-        var image = source.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+        var image = photo.cropped(to: crop).transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
         let bounds = image.extent
         image = image.applyingFilter("CIExposureAdjust", parameters: ["inputEV": settings.exposure.stops])
 
@@ -77,7 +76,7 @@ nonisolated enum Mini99SimulationRenderer {
             ])
         }
         guard let rendered = context.createCGImage(image.cropped(to: bounds), from: bounds) else { return nil }
-        return UIImage(cgImage: rendered, scale: photo.scale, orientation: .up)
+        return UIImage(cgImage: rendered)
     }
 
     private static func tint(_ image: CIImage, red: CGFloat, green: CGFloat, blue: CGFloat) -> CIImage {

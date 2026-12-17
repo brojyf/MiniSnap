@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Mini99Inspector: View {
     @ObservedObject var camera: CameraViewModel
+    @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -58,15 +59,15 @@ struct Mini99Inspector: View {
                 }
 
                 Section("主体距离") {
-                    if camera.automaticDistanceAvailable, let distance = camera.automaticDistance {
+                    if let distance = camera.automaticDistance {
                         LabeledContent("自动估算", value: String(format: "%.2f 米", distance))
                     } else {
                         Text("暂无有效深度读数，请手动设置距离。")
                             .font(.caption)
-                        Slider(value: $camera.subjectDistance, in: 0.2...6, step: 0.05) {
+                        Slider(value: $camera.manualDistance, in: 0.2...6, step: 0.05) {
                             Text("主体距离")
                         }
-                        LabeledContent("手动距离", value: String(format: "%.2f 米", camera.subjectDistance))
+                        LabeledContent("手动距离", value: String(format: "%.2f 米", camera.manualDistance))
                     }
                     Text("镜头环：0.3–0.6 米近摄，0.6–3 米标准，3 米至无穷远为远景。闪光有效范围约 0.3–2.7 米。")
                         .font(.caption)
@@ -97,6 +98,12 @@ struct Mini99Inspector: View {
             .navigationTitle("Mini 99 测光与模拟")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .alert("需要相册权限", isPresented: $camera.showsPhotoPermissionAlert) {
+            Button("打开设置") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请在系统设置中允许 MiniSnap 添加照片，才能保存相框照片和参数图。")
         }
     }
 }

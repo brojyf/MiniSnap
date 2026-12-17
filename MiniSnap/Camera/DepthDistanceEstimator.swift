@@ -42,7 +42,7 @@ enum DepthDistanceEstimator {
             while x < maxX {
                 let depth = Double(row[x])
 
-                if depth.isFinite, depth >= 0.25, depth <= 5.0 {
+                if depth.isFinite, depth >= 0.25 {
                     samples.append(depth)
                 }
 

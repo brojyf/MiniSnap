@@ -18,7 +18,11 @@ final class MotionRotationObserver: ObservableObject {
                 return
             }
 
-            self?.rotationAngle = Self.angle(forGravityX: gravity.x, y: gravity.y)
+            guard let self, let angle = Self.angle(forGravityX: gravity.x, y: gravity.y), angle != self.rotationAngle else {
+                return
+            }
+
+            self.rotationAngle = angle
         }
     }
 
@@ -26,7 +30,12 @@ final class MotionRotationObserver: ObservableObject {
         motionManager.stopDeviceMotionUpdates()
     }
 
-    private static func angle(forGravityX x: Double, y: Double) -> Angle {
+    // 手机接近平放时 x、y 都很小，方向不可靠，返回 nil 以保持上次方向
+    static func angle(forGravityX x: Double, y: Double) -> Angle? {
+        guard max(abs(x), abs(y)) > 0.5 else {
+            return nil
+        }
+
         if abs(x) > abs(y) {
             return .degrees(x > 0 ? -90 : 90)
         }
